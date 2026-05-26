@@ -1,0 +1,7 @@
+.crush/
+.idea/
+bin/index.js
+my-app/
+node_modules/
+target/
+!template/

@@ -1,0 +1,113 @@
+name: Build & Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    name: Build native binaries
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: actions-rs/toolchain@v1
+        with:
+          toolchain: stable
+          profile: minimal
+
+      - name: Build (release)
+        run: cargo build --release
+
+      - name: Upload native binary (linux/macos)
+        if: success() && runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            target/release/create-mantastack
+
+      - name: Upload native binary (windows)
+        if: success() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            target/release/create-mantastack.exe
+
+  publish:
+    name: Publish npm package (all binaries)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-ubuntu-latest
+          path: ./linux-artifact
+
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-macos-latest
+          path: ./macos-artifact
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: native-windows-latest
+          path: ./windows-artifact
+
+      - name: Prepare native executables
+        run: |
+          mkdir -p native
+          # linux
+          if [ -f linux-artifact/create-mantastack ]; then
+            cp "linux-artifact/create-mantastack" native/mantastack-linux
+            chmod +x native/mantastack-linux || true
+          fi
+
+          # macos
+          if [ -f macos-artifact/create-mantastack ]; then
+            cp "macos-artifact/create-mantastack" native/mantastack-macos
+            chmod +x native/mantastack-macos || true
+          fi
+
+          # windows
+          if [ -f windows-artifact/create-mantastack.exe ]; then
+            cp "windows-artifact/create-mantastack.exe" native/mantastack-windows.exe || true
+          fi
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+
+      - name: Install JS dependencies
+        run: bun install
+
+      - name: Build Node shim
+        run: bun run build:bin
+
+      - name: Publish to npm
+        env:
+          NPM_CONFIG_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # publish with built bin/index.js and native binaries
+          bun publish --access public
+
+      - name: Create GitHub Release and attach binaries
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            native-artifact/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
